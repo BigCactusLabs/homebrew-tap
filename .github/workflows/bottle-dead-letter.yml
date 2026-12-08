@@ -1,0 +1,438 @@
+name: Bottle dead-letter (arm64_sequoia)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "Formula/dead-letter.rb"
+      - ".github/workflows/bottle-dead-letter.yml"
+
+permissions: {}
+
+concurrency:
+  group: bottle-dead-letter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-bottle:
+    name: Build & pour-verify arm64_sequoia bottle
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ASK: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install local tap checkout into Homebrew
+        run: |
+          set -euo pipefail
+          brew update
+          TAP_DIR="$(brew --repo BigCactusLabs/tap)"
+          rm -rf "$TAP_DIR"
+          mkdir -p "$(dirname "$TAP_DIR")"
+          git clone --no-hardlinks "$GITHUB_WORKSPACE" "$TAP_DIR"
+          # Ensure Homebrew's rebuild calculation sees this exact checkout as origin/HEAD.
+          git -C "$TAP_DIR" update-ref refs/remotes/origin/HEAD HEAD
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --tap BigCactusLabs/tap
+          fi
+          echo "TAP_DIR=$TAP_DIR" >> "$GITHUB_ENV"
+
+      - name: Style and strict audit
+        run: |
+          set -euo pipefail
+          brew style BigCactusLabs/tap/dead-letter
+          brew audit --strict BigCactusLabs/tap/dead-letter
+
+      - name: Resolve package version and release tag
+        id: meta
+        env:
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          info = json.loads(subprocess.check_output(
+              ["brew", "info", "--json=v2", "BigCactusLabs/tap/dead-letter"], text=True
+          ))["formulae"][0]
+          version = info["versions"]["stable"]
+          if not isinstance(version, str) or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+              raise SystemExit(f"Unsupported dead-letter version format: {version!r}")
+          revision = int(info.get("revision") or 0)
+          if revision < 0:
+              raise SystemExit(f"Invalid revision: {revision!r}")
+          pkg_version = f"{version}_{revision}" if revision > 0 else version
+
+          formula_text = Path(os.environ["TAP_DIR"], "Formula", "dead-letter.rb").read_text(encoding="utf-8")
+          has_bottle = bool(re.search(r"^  bottle do$", formula_text, re.M))
+          if has_bottle:
+              current_rebuild = int((info.get("bottle") or {}).get("stable", {}).get("rebuild") or 0)
+              next_rebuild = current_rebuild + 1
+              release_tag = f"dead-letter-{pkg_version}-rebuild.{next_rebuild}"
+          else:
+              next_rebuild = 0
+              release_tag = f"dead-letter-{pkg_version}"
+
+          sha = os.environ["GITHUB_SHA"]
+          attempt = os.environ["RUN_ATTEMPT"]
+          if not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"[1-9][0-9]*", attempt):
+              raise SystemExit(f"Invalid SHA or attempt: {sha!r} / {attempt!r}")
+          artifact_name = f"dead-letter-bottle-{pkg_version}-{sha}-a{attempt}"
+          root_url = f"https://github.com/BigCactusLabs/homebrew-tap/releases/download/{release_tag}"
+          print(f"pkg_version={pkg_version}")
+          print(f"next_rebuild={next_rebuild}")
+          print(f"release_tag={release_tag}")
+          print(f"root_url={root_url}")
+          print(f"artifact_name={artifact_name}")
+          PY
+
+      - name: Build bottle on macOS 15 arm64
+        id: bottle
+        env:
+          NEXT_REBUILD: ${{ steps.meta.outputs.next_rebuild }}
+          ROOT_URL: ${{ steps.meta.outputs.root_url }}
+          PKG_VERSION: ${{ steps.meta.outputs.pkg_version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          brew install --build-bottle BigCactusLabs/tap/dead-letter
+          OUT_DIR="$RUNNER_TEMP/bottle-out"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          BOTTLE_ARGS=(--json --root-url="$ROOT_URL")
+          if [[ "$NEXT_REBUILD" == "0" ]]; then
+            BOTTLE_ARGS+=(--no-rebuild)
+          fi
+
+          (cd "$OUT_DIR" && brew bottle "${BOTTLE_ARGS[@]}" BigCactusLabs/tap/dead-letter)
+
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import hashlib, json, os, re, shutil
+          from pathlib import Path
+
+          out_dir = Path(os.environ["RUNNER_TEMP"]) / "bottle-out"
+          json_files = sorted(out_dir.glob("*.bottle.json"))
+          assert len(json_files) == 1, f"expected 1 bottle JSON, found {json_files}"
+          meta = json.loads(json_files[0].read_text(encoding="utf-8"))
+          entry = meta["bigcactuslabs/tap/dead-letter"]
+          bottle = entry["bottle"]
+          expected_rebuild = int(os.environ["NEXT_REBUILD"])
+          pkg_version = os.environ["PKG_VERSION"]
+          assert int(bottle["rebuild"]) == expected_rebuild, (bottle["rebuild"], expected_rebuild)
+          assert bottle["root_url"] == os.environ["ROOT_URL"], bottle["root_url"]
+          assert list(bottle["tags"]) == ["arm64_sequoia"], bottle["tags"]
+
+          suffix = f".bottle.{expected_rebuild}.tar.gz" if expected_rebuild > 0 else ".bottle.tar.gz"
+          expected_local = f"dead-letter--{pkg_version}.arm64_sequoia{suffix}"
+          expected_release = f"dead-letter-{pkg_version}.arm64_sequoia{suffix}"
+
+          tag_info = bottle["tags"]["arm64_sequoia"]
+          local_name = tag_info["local_filename"]
+          release_name = tag_info["filename"]
+          expected_sha = tag_info["sha256"]
+          assert local_name == expected_local, (local_name, expected_local)
+          assert release_name == expected_release, (release_name, expected_release)
+          assert re.fullmatch(r"[0-9a-f]{64}", expected_sha), expected_sha
+
+          local_path = out_dir / local_name
+          assert local_path.is_file(), f"missing {local_path}"
+          actual_sha = hashlib.sha256(local_path.read_bytes()).hexdigest()
+          assert actual_sha == expected_sha, (actual_sha, expected_sha)
+
+          # Copy to single-hyphen GitHub Release asset name alongside local_filename.
+          release_path = out_dir / release_name
+          if release_path != local_path:
+              shutil.copy2(local_path, release_path)
+
+          (out_dir / "SHA256SUMS").write_text(f"{actual_sha}  {release_name}\n", encoding="utf-8")
+          print(f"local_filename={local_name}")
+          print(f"release_filename={release_name}")
+          print(f"bottle_sha256={actual_sha}")
+          print(f"bottle_json={json_files[0].name}")
+          PY
+
+          # Apply merged bottle block onto $TAP_DIR to verify style/audit and capture exact patch, then restore $TAP_DIR.
+          trap 'git -C "$TAP_DIR" checkout -- Formula/dead-letter.rb' EXIT
+          brew bottle --merge --write --no-commit --no-all-checks "$OUT_DIR"/*.bottle.json
+          brew style BigCactusLabs/tap/dead-letter
+          brew audit --strict BigCactusLabs/tap/dead-letter
+          git -C "$TAP_DIR" diff -- Formula/dead-letter.rb > "$OUT_DIR/bottle-block.patch"
+          git -C "$TAP_DIR" checkout -- Formula/dead-letter.rb
+          trap - EXIT
+          test -s "$OUT_DIR/bottle-block.patch"
+
+      - name: Verify clean pour and runtime on macOS 15
+        env:
+          LOCAL_FILENAME: ${{ steps.bottle.outputs.local_filename }}
+        run: |
+          set -euo pipefail
+          brew uninstall BigCactusLabs/tap/dead-letter
+          brew install "$RUNNER_TEMP/bottle-out/$LOCAL_FILENAME"
+          brew test BigCactusLabs/tap/dead-letter
+          brew linkage --test BigCactusLabs/tap/dead-letter
+          python3 - <<'PY'
+          import hashlib, json, select, subprocess, tempfile, time
+          from pathlib import Path
+
+          prefix = Path(subprocess.check_output(["brew", "--prefix"], text=True).strip())
+          opt_dir = Path(subprocess.check_output(["brew", "--prefix", "dead-letter"], text=True).strip())
+          receipt = json.loads((opt_dir / "INSTALL_RECEIPT.json").read_text(encoding="utf-8"))
+          assert receipt.get("poured_from_bottle") is True, receipt
+
+          assert not (prefix / "bin" / "dead-letter-ui").exists(), "dead-letter-ui must not be installed"
+          assert (prefix / "bin" / "dead-letter-mcp").is_file(), "dead-letter-mcp missing"
+
+          # Explicitly import and exercise every native C/Rust extension inside the poured venv.
+          venv_python = opt_dir / "libexec" / "bin" / "python"
+          subprocess.run([
+              str(venv_python), "-c",
+              "import _cffi_backend, cryptography.hazmat.bindings._rust, html_to_markdown, nh3, "
+              "pydantic_core, rpds, selectolax.lexbor, yaml._yaml; "
+              "assert nh3.clean('<b>ok</b><script>x</script>') == '<b>ok</b>'; "
+              "assert selectolax.lexbor.LexborHTMLParser('<b>ok</b>').text() == 'ok'; "
+              "print('OK: all native extensions imported and executed')"
+          ], check=True)
+
+          # Synthetic HTML .eml conversion + source preservation check.
+          with tempfile.TemporaryDirectory() as tmp:
+              eml = Path(tmp) / "synthetic.eml"
+              out = Path(tmp) / "synthetic.md"
+              eml.write_text(
+                  "From: alice@example.com\nTo: bob@example.com\nSubject: Bottle Check\n"
+                  "Date: Thu, 05 Mar 2026 09:05:00 +0000\nContent-Type: text/html; charset=utf-8\n\n"
+                  "<html><body><p><strong>Hello Bottle</strong></p></body></html>\n",
+                  encoding="utf-8",
+              )
+              before_sha = hashlib.sha256(eml.read_bytes()).hexdigest()
+              subprocess.run([str(prefix / "bin" / "dead-letter"), "convert", str(eml), "--output", str(out)], check=True)
+              assert hashlib.sha256(eml.read_bytes()).hexdigest() == before_sha, "source .eml mutated"
+              md = out.read_text(encoding="utf-8")
+              assert "Hello Bottle" in md, md
+
+          # Bounded MCP initialize + tools/list handshake.
+          def read_json_line(stream, deadline):
+              remaining = deadline - time.monotonic()
+              if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+                  raise TimeoutError("timed out waiting for MCP server response")
+              line = stream.readline()
+              if not line:
+                  raise RuntimeError("MCP server closed stdout unexpectedly")
+              return json.loads(line)
+
+          proc = subprocess.Popen(
+              [str(prefix / "bin" / "dead-letter-mcp")],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+          )
+          try:
+              assert proc.stdin and proc.stdout
+              deadline = time.monotonic() + 20.0
+              proc.stdin.write(json.dumps({
+                  "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "ci", "version": "0"}}
+              }) + "\n")
+              proc.stdin.flush()
+              init_resp = read_json_line(proc.stdout, deadline)
+              assert init_resp.get("id") == 1 and "result" in init_resp, init_resp
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+              proc.stdin.flush()
+              tools_resp = read_json_line(proc.stdout, deadline)
+              assert tools_resp.get("id") == 2 and "result" in tools_resp, tools_resp
+              proc.stdin.close()
+              rc = proc.wait(timeout=10)
+              assert rc == 0, f"dead-letter-mcp exited {rc}"
+              tools = [t["name"] for t in tools_resp["result"]["tools"]]
+              assert len(tools) >= 4, tools
+              print("OK: MCP tools:", tools)
+          finally:
+              if proc.poll() is None:
+                  proc.kill()
+                  proc.wait(timeout=5)
+          PY
+
+      - name: Upload bottle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: ${{ runner.temp }}/bottle-out
+          if-no-files-found: error
+          retention-days: 30
+
+    outputs:
+      pkg_version: ${{ steps.meta.outputs.pkg_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      local_filename: ${{ steps.bottle.outputs.local_filename }}
+      release_filename: ${{ steps.bottle.outputs.release_filename }}
+      bottle_sha256: ${{ steps.bottle.outputs.bottle_sha256 }}
+
+  pour-verify-macos26:
+    name: Pour-verify arm64_sequoia bottle on macOS 26
+    needs: build-bottle
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ASK: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      LOCAL_FILENAME: ${{ needs.build-bottle.outputs.local_filename }}
+      RELEASE_FILENAME: ${{ needs.build-bottle.outputs.release_filename }}
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download built bottle artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build-bottle.outputs.artifact_name }}
+          path: ${{ runner.temp }}/bottle-out
+
+      - name: Verify checksum and pour arm64_sequoia bottle on macOS 26
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/bottle-out"
+            shasum -a 256 -c SHA256SUMS
+            cmp -s "$RELEASE_FILENAME" "$LOCAL_FILENAME"
+          )
+          brew update
+          TAP_DIR="$(brew --repo BigCactusLabs/tap)"
+          rm -rf "$TAP_DIR"
+          mkdir -p "$(dirname "$TAP_DIR")"
+          git clone --no-hardlinks "$GITHUB_WORKSPACE" "$TAP_DIR"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --tap BigCactusLabs/tap
+          fi
+          brew install "$RUNNER_TEMP/bottle-out/$LOCAL_FILENAME"
+          brew test BigCactusLabs/tap/dead-letter
+          brew linkage --test BigCactusLabs/tap/dead-letter
+          python3 - <<'PY'
+          import hashlib, json, select, subprocess, tempfile, time
+          from pathlib import Path
+
+          prefix = Path(subprocess.check_output(["brew", "--prefix"], text=True).strip())
+          opt_dir = Path(subprocess.check_output(["brew", "--prefix", "dead-letter"], text=True).strip())
+          receipt = json.loads((opt_dir / "INSTALL_RECEIPT.json").read_text(encoding="utf-8"))
+          assert receipt.get("poured_from_bottle") is True, receipt
+          assert not (prefix / "bin" / "dead-letter-ui").exists()
+
+          venv_python = opt_dir / "libexec" / "bin" / "python"
+          subprocess.run([
+              str(venv_python), "-c",
+              "import _cffi_backend, cryptography.hazmat.bindings._rust, html_to_markdown, nh3, "
+              "pydantic_core, rpds, selectolax.lexbor, yaml._yaml; "
+              "assert nh3.clean('<b>ok</b><script>x</script>') == '<b>ok</b>'; "
+              "assert selectolax.lexbor.LexborHTMLParser('<b>ok</b>').text() == 'ok'"
+          ], check=True)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              eml = Path(tmp) / "synthetic.eml"
+              out = Path(tmp) / "synthetic.md"
+              eml.write_text(
+                  "From: alice@example.com\nTo: bob@example.com\nSubject: Tahoe Pour Check\n"
+                  "Date: Thu, 05 Mar 2026 09:05:00 +0000\nContent-Type: text/html; charset=utf-8\n\n"
+                  "<html><body><p><strong>Hello Tahoe</strong></p></body></html>\n",
+                  encoding="utf-8",
+              )
+              before_sha = hashlib.sha256(eml.read_bytes()).hexdigest()
+              subprocess.run([str(prefix / "bin" / "dead-letter"), "convert", str(eml), "--output", str(out)], check=True)
+              assert hashlib.sha256(eml.read_bytes()).hexdigest() == before_sha
+              assert "Hello Tahoe" in out.read_text(encoding="utf-8")
+
+          def read_json_line(stream, deadline):
+              remaining = deadline - time.monotonic()
+              if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+                  raise TimeoutError("timed out waiting for MCP server response")
+              line = stream.readline()
+              if not line:
+                  raise RuntimeError("MCP server closed stdout unexpectedly")
+              return json.loads(line)
+
+          proc = subprocess.Popen(
+              [str(prefix / "bin" / "dead-letter-mcp")],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+          )
+          try:
+              assert proc.stdin and proc.stdout
+              deadline = time.monotonic() + 20.0
+              proc.stdin.write(json.dumps({
+                  "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "ci", "version": "0"}}
+              }) + "\n")
+              proc.stdin.flush()
+              init_resp = read_json_line(proc.stdout, deadline)
+              assert init_resp.get("id") == 1 and "result" in init_resp, init_resp
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+              proc.stdin.flush()
+              tools_resp = read_json_line(proc.stdout, deadline)
+              assert tools_resp.get("id") == 2 and "result" in tools_resp, tools_resp
+              proc.stdin.close()
+              rc = proc.wait(timeout=10)
+              assert rc == 0, f"dead-letter-mcp exited {rc}"
+              tools = [t["name"] for t in tools_resp["result"]["tools"]]
+              assert len(tools) >= 4, tools
+              print("OK: macOS 26 pour verified, MCP tools:", tools)
+          finally:
+              if proc.poll() is None:
+                  proc.kill()
+                  proc.wait(timeout=5)
+          PY
+
+  publish-summary:
+    name: Summarize verified bottle handoff
+    needs: [build-bottle, pour-verify-macos26]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref }}
+      PKG_VERSION: ${{ needs.build-bottle.outputs.pkg_version }}
+      RELEASE_TAG: ${{ needs.build-bottle.outputs.release_tag }}
+      ARTIFACT_NAME: ${{ needs.build-bottle.outputs.artifact_name }}
+      RELEASE_FILENAME: ${{ needs.build-bottle.outputs.release_filename }}
+      BOTTLE_SHA256: ${{ needs.build-bottle.outputs.bottle_sha256 }}
+    steps:
+      - name: Write verified summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## dead-letter ${PKG_VERSION} arm64_sequoia bottle (verified on macOS 15 + macOS 26)"
+            echo ""
+            echo "- Release tag: \`${RELEASE_TAG}\`"
+            echo "- Release asset filename: \`${RELEASE_FILENAME}\`"
+            echo "- SHA-256: \`${BOTTLE_SHA256}\`"
+            echo "- Artifact: \`${ARTIFACT_NAME}\` (contains tarball, \`SHA256SUMS\`, \`.bottle.json\`, and \`bottle-block.patch\`)"
+            echo "- Tested commit: \`${GITHUB_SHA}\`"
+            echo ""
+            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF_NAME" == "refs/heads/main" ]]; then
+              echo "### Manual publish steps (main-branch dispatch)"
+              echo '```bash'
+              echo "DIR=\"\$(mktemp -d)\" \\"
+              echo "  && gh run download ${GITHUB_RUN_ID} -R BigCactusLabs/homebrew-tap -n ${ARTIFACT_NAME} -D \"\$DIR\" \\"
+              echo "  && (cd \"\$DIR\" && shasum -a 256 -c SHA256SUMS) \\"
+              echo "  && gh release create ${RELEASE_TAG} \"\$DIR/${RELEASE_FILENAME}\" \"\$DIR/SHA256SUMS\" --repo BigCactusLabs/homebrew-tap --target ${GITHUB_SHA} --title \"dead-letter ${PKG_VERSION} bottle\""
+              echo '```'
+              echo ""
+              echo "After verifying anonymous asset download and SHA-256, apply \`\$DIR/bottle-block.patch\` on a new tap branch and open a reviewed PR."
+            else
+              echo "> Dry-run only (\`${EVENT_NAME}\` on \`${REF_NAME}\`). Merge the formula PR to \`main\`, then run this workflow via \`workflow_dispatch\` on \`main\` to produce publishable release commands."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
