@@ -7,6 +7,11 @@ class DeadLetter < Formula
   sha256 "b20d1b58bc4667016170c18a3bfe2cd2dde5c2d442958b6557683af89cf31cf3"
   license "PolyForm-Noncommercial-1.0.0"
 
+  bottle do
+    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.12"
+    sha256 arm64_sequoia: "1512f153c297ce27d3291e3bf3fdc20f17107298b16968e11f579aa4527769d2"
+  end
+
   depends_on arch: :arm64
   depends_on "libyaml"
   depends_on macos: :sequoia
