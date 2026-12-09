@@ -3,13 +3,13 @@ class DeadLetter < Formula
 
   desc "Convert .eml email exports to Markdown with YAML front matter"
   homepage "https://github.com/BigCactusLabs/dead-letter"
-  url "https://files.pythonhosted.org/packages/0f/dd/2fe7036452464d3436a5aee0fdb74bc0d2b3adad1514a7796acf10afafa3/dead_letter-0.4.12.tar.gz"
-  version "0.4.12"
-  sha256 "169f438b5b019712256771784cff835be91b3d93f135e7309cbe331dbb5d1e2b"
+  url "https://files.pythonhosted.org/packages/3a/00/7c89b7895bd91fe8999432dfbaa27c9990612a461db610df57a3bd74cbec/dead_letter-0.4.12-py3-none-any.whl"
+  sha256 "b20d1b58bc4667016170c18a3bfe2cd2dde5c2d442958b6557683af89cf31cf3"
   license "PolyForm-Noncommercial-1.0.0"
 
   depends_on arch: :arm64
   depends_on "libyaml"
+  depends_on macos: :sequoia
   depends_on "python@3.14"
 
   preserve_rpath
@@ -202,13 +202,16 @@ class DeadLetter < Formula
   def install
     venv = virtualenv_create(libexec, "python3.14")
 
-    resources.each do |r|
-      r.stage do
-        venv.pip_install Dir["*.whl"].first || Pathname.pwd
-      end
-    end
+    wheelhouse = buildpath/"wheelhouse"
+    resources.each { |r| r.stage wheelhouse }
+    wheels = wheelhouse.glob("*.whl").sort
+    odie "Expected one wheel per resource" if wheels.size != resources.size
 
-    venv.pip_install_and_link buildpath
+    app_wheels = buildpath.glob("*.whl")
+    odie "Expected one dead-letter wheel" if app_wheels.size != 1
+
+    venv.pip_install wheels.join("\n")
+    venv.pip_install_and_link app_wheels.first
 
     rm bin/"dead-letter-ui"
   end
