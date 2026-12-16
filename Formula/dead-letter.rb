@@ -3,14 +3,9 @@ class DeadLetter < Formula
 
   desc "Convert .eml email exports to Markdown with YAML front matter"
   homepage "https://github.com/BigCactusLabs/dead-letter"
-  url "https://files.pythonhosted.org/packages/3a/00/7c89b7895bd91fe8999432dfbaa27c9990612a461db610df57a3bd74cbec/dead_letter-0.4.12-py3-none-any.whl"
-  sha256 "b20d1b58bc4667016170c18a3bfe2cd2dde5c2d442958b6557683af89cf31cf3"
-  license "PolyForm-Noncommercial-1.0.0"
-
-  bottle do
-    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.12"
-    sha256 arm64_sequoia: "1512f153c297ce27d3291e3bf3fdc20f17107298b16968e11f579aa4527769d2"
-  end
+  url "https://files.pythonhosted.org/packages/b6/21/64d40f2a18eea662d7d057ba48ce508625c5fe557bcf8b862bd5e4428fcc/dead_letter-0.4.13-py3-none-any.whl"
+  sha256 "ed34eb972c8dda0fac406a7f285be339462ac7cc2329b8c1b08950927d74f06e"
+  license "Apache-2.0"
 
   depends_on arch: :arm64
   depends_on "libyaml"
