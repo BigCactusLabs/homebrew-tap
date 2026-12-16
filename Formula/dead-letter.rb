@@ -7,6 +7,11 @@ class DeadLetter < Formula
   sha256 "ed34eb972c8dda0fac406a7f285be339462ac7cc2329b8c1b08950927d74f06e"
   license "Apache-2.0"
 
+  bottle do
+    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.13"
+    sha256 arm64_sequoia: "2bb73f6a5c4169451541035759f2ae783df86c80f794bfc16116278af385c068"
+  end
+
   depends_on arch: :arm64
   depends_on "libyaml"
   depends_on macos: :sequoia
