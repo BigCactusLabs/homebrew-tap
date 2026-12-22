@@ -1,0 +1,249 @@
+name: Bump dead-letter formula
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target dead-letter version (blank = latest stable on PyPI)"
+        required: false
+        default: ""
+  repository_dispatch:
+    types: [dead-letter-released]
+
+permissions: {}
+
+concurrency:
+  group: bump-dead-letter
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check PyPI and GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      version: ${{ steps.plan.outputs.version }}
+      previous_version: ${{ steps.plan.outputs.previous_version }}
+      python_version: ${{ steps.plan.outputs.python_version }}
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check whether Formula/dead-letter.rb needs an update
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ github.event.inputs.version || github.event.client_payload.version || '' }}
+        run: |
+          set -euo pipefail
+          PLAN_JSON="$(python3 scripts/bump_dead_letter.py \
+            --formula Formula/dead-letter.rb \
+            --version "$REQUESTED_VERSION" \
+            --check)"
+          echo "$PLAN_JSON"
+          NEEDS="$(printf '%s' "$PLAN_JSON" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin)["needs_update"] else "false")')"
+          VERSION="$(printf '%s' "$PLAN_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_version"])')"
+          PREV="$(printf '%s' "$PLAN_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["current_version"])')"
+          PYVER="$(printf '%s' "$PLAN_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("python_version", ""))')"
+
+          SHOULD_RUN="$NEEDS"
+          if [[ "$NEEDS" == "true" ]]; then
+            BRANCH="chore/bump-dead-letter-${VERSION}"
+            EXISTING="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq 'length')"
+            if [[ "$EXISTING" != "0" ]]; then
+              echo "Open bump PR already exists for ${BRANCH}; skipping."
+              SHOULD_RUN="false"
+            fi
+          fi
+
+          {
+            echo "should_run=${SHOULD_RUN}"
+            echo "version=${VERSION}"
+            echo "previous_version=${PREV}"
+            echo "python_version=${PYVER}"
+          } >> "$GITHUB_OUTPUT"
+
+  prepare-and-pr:
+    name: Update, verify on macOS 15, and open PR
+    needs: check
+    if: needs.check.outputs.should_run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ASK: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      VERSION: ${{ needs.check.outputs.version }}
+      PREVIOUS_VERSION: ${{ needs.check.outputs.previous_version }}
+      PYTHON_VERSION: ${{ needs.check.outputs.python_version }}
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure declared Homebrew Python and local tap are ready
+        run: |
+          set -euo pipefail
+          brew update
+          brew install "python@${PYTHON_VERSION}"
+          TAP_DIR="$(brew --repo BigCactusLabs/tap)"
+          rm -rf "$TAP_DIR"
+          mkdir -p "$(dirname "$TAP_DIR")"
+          git clone --no-hardlinks "$GITHUB_WORKSPACE" "$TAP_DIR"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --tap BigCactusLabs/tap
+          fi
+          echo "TAP_DIR=$TAP_DIR" >> "$GITHUB_ENV"
+
+      - name: Resolve verified wheels and rewrite Formula/dead-letter.rb
+        id: bump
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PY_BIN="$(brew --prefix "python@${PYTHON_VERSION}")/bin/python${PYTHON_VERSION}"
+          RESULT="$(python3 scripts/bump_dead_letter.py \
+            --formula "$TAP_DIR/Formula/dead-letter.rb" \
+            --version "$VERSION" \
+            --python "$PY_BIN" \
+            --write)"
+          echo "$RESULT"
+          cp "$TAP_DIR/Formula/dead-letter.rb" Formula/dead-letter.rb
+          {
+            echo "wheel_url=$(printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wheel_url"])')"
+            echo "wheel_sha256=$(printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["wheel_sha256"])')"
+            echo "resource_count=$(printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["resource_count"])')"
+            echo "target_platform=$(printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_platform"])')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Style, strict audit, source install, and runtime smoke test
+        run: |
+          set -euo pipefail
+          brew style BigCactusLabs/tap/dead-letter
+          brew audit --strict BigCactusLabs/tap/dead-letter
+          brew install --build-from-source BigCactusLabs/tap/dead-letter
+          brew test BigCactusLabs/tap/dead-letter
+          brew linkage --test BigCactusLabs/tap/dead-letter
+          python3 - <<'PY'
+          import hashlib, json, select, subprocess, tempfile, time
+          from pathlib import Path
+
+          prefix = Path(subprocess.check_output(["brew", "--prefix"], text=True).strip())
+          opt_dir = Path(subprocess.check_output(["brew", "--prefix", "dead-letter"], text=True).strip())
+          assert not (prefix / "bin" / "dead-letter-ui").exists(), "dead-letter-ui must not be installed"
+          assert (prefix / "bin" / "dead-letter-mcp").is_file(), "dead-letter-mcp missing"
+
+          venv_python = opt_dir / "libexec" / "bin" / "python"
+          subprocess.run([
+              str(venv_python), "-c",
+              "import _cffi_backend, cryptography.hazmat.bindings._rust, html_to_markdown, nh3, "
+              "pydantic_core, rpds, selectolax.lexbor, yaml._yaml; "
+              "assert nh3.clean('<b>ok</b><script>x</script>') == '<b>ok</b>'; "
+              "assert selectolax.lexbor.LexborHTMLParser('<b>ok</b>').text() == 'ok'"
+          ], check=True)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              eml = Path(tmp) / "synthetic.eml"
+              out = Path(tmp) / "synthetic.md"
+              eml.write_text(
+                  "From: alice@example.com\nTo: bob@example.com\nSubject: Bump Check\n"
+                  "Date: Thu, 05 Mar 2026 09:05:00 +0000\nContent-Type: text/html; charset=utf-8\n\n"
+                  "<html><body><p><strong>Hello Homebrew</strong></p></body></html>\n",
+                  encoding="utf-8",
+              )
+              before_sha = hashlib.sha256(eml.read_bytes()).hexdigest()
+              subprocess.run([str(prefix / "bin" / "dead-letter"), "convert", str(eml), "--output", str(out)], check=True)
+              assert hashlib.sha256(eml.read_bytes()).hexdigest() == before_sha
+              assert "Hello Homebrew" in out.read_text(encoding="utf-8")
+
+          def read_json_line(stream, deadline):
+              remaining = deadline - time.monotonic()
+              if remaining <= 0 or not select.select([stream], [], [], remaining)[0]:
+                  raise TimeoutError("timed out waiting for MCP server response")
+              line = stream.readline()
+              if not line:
+                  raise RuntimeError("MCP server closed stdout unexpectedly")
+              return json.loads(line)
+
+          proc = subprocess.Popen(
+              [str(prefix / "bin" / "dead-letter-mcp")],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+          )
+          try:
+              assert proc.stdin and proc.stdout
+              deadline = time.monotonic() + 20.0
+              proc.stdin.write(json.dumps({
+                  "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "ci", "version": "0"}}
+              }) + "\n")
+              proc.stdin.flush()
+              init_resp = read_json_line(proc.stdout, deadline)
+              assert init_resp.get("id") == 1 and "result" in init_resp, init_resp
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+              proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+              proc.stdin.flush()
+              tools_resp = read_json_line(proc.stdout, deadline)
+              assert tools_resp.get("id") == 2 and "result" in tools_resp, tools_resp
+              proc.stdin.close()
+              assert proc.wait(timeout=10) == 0
+              tools = [t["name"] for t in tools_resp["result"]["tools"]]
+              assert len(tools) >= 4, tools
+              print("OK: macOS 15 bump verified, MCP tools:", tools)
+          finally:
+              if proc.poll() is None:
+                  proc.kill()
+                  proc.wait(timeout=5)
+          PY
+
+      - name: Commit branch and open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHEEL_URL: ${{ steps.bump.outputs.wheel_url }}
+          WHEEL_SHA256: ${{ steps.bump.outputs.wheel_sha256 }}
+          RESOURCE_COUNT: ${{ steps.bump.outputs.resource_count }}
+          TARGET_PLATFORM: ${{ steps.bump.outputs.target_platform }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/bump-dead-letter-${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add Formula/dead-letter.rb
+          git commit -m "chore(dead-letter): bump to ${VERSION}"
+          git push origin "HEAD:refs/heads/${BRANCH}"
+
+          cat <<EOF > "$RUNNER_TEMP/pr-body.md"
+          ## Bump \`dead-letter\` ${PREVIOUS_VERSION} → ${VERSION}
+
+          - Wheel: ${WHEEL_URL}
+          - SHA-256: \`${WHEEL_SHA256}\`
+          - Resources: ${RESOURCE_COUNT} PyPI wheels targeting \`${TARGET_PLATFORM}\` (\`python@${PYTHON_VERSION}\`, core + MCP only, stale bottle block stripped)
+
+          ### Verified in workflow (\`macos-15\`)
+          - [x] \`brew style\` and \`brew audit --strict\`
+          - [x] \`brew install --build-from-source\`
+          - [x] \`brew test\` and \`brew linkage --test\`
+          - [x] Native C/Rust extension imports, synthetic \`.eml\` conversion, and \`dead-letter-mcp\` stdio handshake
+          - [x] \`dead-letter-ui\` absent
+
+          Merging this PR triggers \`bottle-dead-letter.yml\` on \`main\` to build and pour-verify the \`arm64_sequoia\` bottle on macOS 15 and macOS 26, publish release \`dead-letter-${VERSION}\`, and open the bottle PR automatically.
+          EOF
+
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(dead-letter): bump to ${VERSION}" \
+            --body-file "$RUNNER_TEMP/pr-body.md"
