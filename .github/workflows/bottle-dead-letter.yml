@@ -2,6 +2,17 @@ name: Bottle dead-letter (arm64_sequoia)
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish verified bottle release and open bottle PR (main only)"
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches:
+      - main
+    paths:
+      - "Formula/dead-letter.rb"
   pull_request:
     paths:
       - "Formula/dead-letter.rb"
@@ -14,8 +25,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect:
+    name: Check whether bottle build is needed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      should_publish: ${{ steps.check.outputs.should_publish }}
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Decide whether to build and publish bottle
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          DISPATCH_PUBLISH: ${{ github.event.inputs.publish || 'false' }}
+        run: |
+          set -euo pipefail
+          HAS_BOTTLE="false"
+          if grep -q '^  bottle do$' Formula/dead-letter.rb; then
+            HAS_BOTTLE="true"
+          fi
+          SHOULD_RUN="true"
+          SHOULD_PUBLISH="false"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ "$HAS_BOTTLE" == "true" ]]; then
+              echo "Formula/dead-letter.rb already has a bottle block; skipping push build."
+              SHOULD_RUN="false"
+            else
+              SHOULD_PUBLISH="true"
+            fi
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF_NAME" == "refs/heads/main" && "$DISPATCH_PUBLISH" == "true" ]]; then
+            SHOULD_PUBLISH="true"
+          fi
+          echo "should_run=${SHOULD_RUN}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
+
   build-bottle:
     name: Build & pour-verify arm64_sequoia bottle
+    needs: detect
+    if: needs.detect.outputs.should_run == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -395,9 +450,144 @@ jobs:
                   proc.wait(timeout=5)
           PY
 
+  publish-bottle:
+    name: Publish bottle release and open bottle PR
+    needs: [detect, build-bottle, pour-verify-macos26]
+    if: needs.detect.outputs.should_publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PKG_VERSION: ${{ needs.build-bottle.outputs.pkg_version }}
+      RELEASE_TAG: ${{ needs.build-bottle.outputs.release_tag }}
+      ARTIFACT_NAME: ${{ needs.build-bottle.outputs.artifact_name }}
+      RELEASE_FILENAME: ${{ needs.build-bottle.outputs.release_filename }}
+      BOTTLE_SHA256: ${{ needs.build-bottle.outputs.bottle_sha256 }}
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download and verify bottle artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build-bottle.outputs.artifact_name }}
+          path: ${{ runner.temp }}/bottle-out
+
+      - name: Create or resume verified bottle release, verify anonymous download, and open PR
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/bottle-out"
+          (cd "$OUT" && shasum -a 256 -c SHA256SUMS)
+
+          if REL_JSON="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets 2>"$RUNNER_TEMP/rel-err.txt")"; then
+            echo "Release ${RELEASE_TAG} already exists; verifying existing assets before resuming."
+            python3 - "$REL_JSON" "$RELEASE_FILENAME" <<'PY'
+          import json, sys
+          rel = json.loads(sys.argv[1])
+          expected_asset = sys.argv[2]
+          if rel.get("isDraft") or rel.get("isPrerelease"):
+              raise SystemExit(f"Existing release {rel.get('tagName')} is draft/prerelease; refusing to resume.")
+          names = {a["name"] for a in rel.get("assets", [])}
+          required = {expected_asset, "SHA256SUMS"}
+          if not required.issubset(names):
+              raise SystemExit(f"Existing release missing required assets: {sorted(required - names)}")
+          PY
+          elif grep -qi "release not found" "$RUNNER_TEMP/rel-err.txt"; then
+            gh release create "$RELEASE_TAG" \
+              "$OUT/$RELEASE_FILENAME" \
+              "$OUT/SHA256SUMS" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "dead-letter ${PKG_VERSION} bottle" \
+              --notes "Verified \`arm64_sequoia\` bottle built on macOS 15 and pour-verified on macOS 15 and macOS 26."
+          else
+            cat "$RUNNER_TEMP/rel-err.txt" >&2
+            exit 1
+          fi
+
+          # Verify anonymous download and exact checksums of the published release assets.
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          CHECK_FILE="$RUNNER_TEMP/downloaded.tar.gz"
+          CHECK_SUMS="$RUNNER_TEMP/downloaded.SHA256SUMS"
+          DOWNLOADED="false"
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL "${BASE_URL}/${RELEASE_FILENAME}" -o "$CHECK_FILE" \
+              && curl -fsSL "${BASE_URL}/SHA256SUMS" -o "$CHECK_SUMS"; then
+              DOWNLOADED="true"
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$DOWNLOADED" != "true" ]]; then
+            echo "Failed to anonymously download release assets from ${BASE_URL}" >&2
+            exit 1
+          fi
+          ACTUAL_SHA="$(shasum -a 256 "$CHECK_FILE" | awk '{print $1}')"
+          if [[ "$ACTUAL_SHA" != "$BOTTLE_SHA256" ]]; then
+            echo "Published bottle SHA-256 mismatch: ${ACTUAL_SHA} != ${BOTTLE_SHA256}" >&2
+            exit 1
+          fi
+          if ! cmp -s "$CHECK_SUMS" "$OUT/SHA256SUMS"; then
+            echo "Published SHA256SUMS does not match verified bottle checksum file" >&2
+            exit 1
+          fi
+
+          BRANCH="chore/bottle-dead-letter-${PKG_VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply "$OUT/bottle-block.patch"
+          cp Formula/dead-letter.rb "$RUNNER_TEMP/expected-formula.rb"
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch ${BRANCH} already exists on origin; verifying exact formula diff before resuming."
+            git checkout -- Formula/dead-letter.rb
+            git fetch --depth=1 origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+            CHANGED="$(git diff --name-only HEAD "origin/${BRANCH}")"
+            if [[ "$CHANGED" != "Formula/dead-letter.rb" ]]; then
+              echo "Existing remote branch ${BRANCH} modifies unexpected files: ${CHANGED}" >&2
+              exit 1
+            fi
+            git show "origin/${BRANCH}:Formula/dead-letter.rb" > "$RUNNER_TEMP/remote-formula.rb"
+            if ! cmp -s "$RUNNER_TEMP/remote-formula.rb" "$RUNNER_TEMP/expected-formula.rb"; then
+              echo "Existing remote branch ${BRANCH} Formula/dead-letter.rb differs from verified bottle patch" >&2
+              exit 1
+            fi
+          else
+            git switch -c "$BRANCH"
+            git add Formula/dead-letter.rb
+            git commit -m "chore(dead-letter): add arm64_sequoia bottle for ${PKG_VERSION}"
+            git push origin "HEAD:refs/heads/${BRANCH}"
+          fi
+
+          EXISTING_PR="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --state open --json url --jq '.[0].url // ""')"
+          if [[ -n "$EXISTING_PR" ]]; then
+            echo "Open bottle PR already exists: ${EXISTING_PR}"
+            exit 0
+          fi
+
+          cat <<EOF > "$RUNNER_TEMP/bottle-pr-body.md"
+          ## Add \`arm64_sequoia\` bottle for \`dead-letter\` ${PKG_VERSION}
+
+          - Release tag: \`${RELEASE_TAG}\`
+          - Asset: \`${RELEASE_FILENAME}\`
+          - SHA-256: \`${BOTTLE_SHA256}\` (verified via anonymous HTTPS download)
+          - Built and pour-verified on macOS 15 and macOS 26 (native extensions, synthetic \`.eml\` conversion, and \`dead-letter-mcp\` stdio handshake).
+          EOF
+
+          gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(dead-letter): add arm64_sequoia bottle for ${PKG_VERSION}" \
+            --body-file "$RUNNER_TEMP/bottle-pr-body.md"
+
   publish-summary:
     name: Summarize verified bottle handoff
-    needs: [build-bottle, pour-verify-macos26]
+    needs: [detect, build-bottle, pour-verify-macos26]
+    if: needs.detect.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

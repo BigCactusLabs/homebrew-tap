@@ -1,16 +1,11 @@
 class DeadLetter < Formula
   include Language::Python::Virtualenv
 
-  desc "Convert .eml email exports to Markdown with YAML front matter"
+  desc "Convert .eml and .mbox email exports to Markdown with YAML front matter"
   homepage "https://github.com/BigCactusLabs/dead-letter"
-  url "https://files.pythonhosted.org/packages/b6/21/64d40f2a18eea662d7d057ba48ce508625c5fe557bcf8b862bd5e4428fcc/dead_letter-0.4.13-py3-none-any.whl"
-  sha256 "ed34eb972c8dda0fac406a7f285be339462ac7cc2329b8c1b08950927d74f06e"
+  url "https://files.pythonhosted.org/packages/8f/93/4253cbfab03a61b4f87ef55419d9ce9e4f63a932b985fc9efae3205772ff/dead_letter-0.4.21-py3-none-any.whl"
+  sha256 "bba3983f1f0eee3a1de6463547c7443a01fdb57ffaabac17c0b57ad5d8d2ffe5"
   license "Apache-2.0"
-
-  bottle do
-    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.13"
-    sha256 arm64_sequoia: "2bb73f6a5c4169451541035759f2ae783df86c80f794bfc16116278af385c068"
-  end
 
   depends_on arch: :arm64
   depends_on "libyaml"
@@ -55,8 +50,8 @@ class DeadLetter < Formula
   end
 
   resource "html-to-markdown" do
-    url "https://files.pythonhosted.org/packages/69/da/a5fea25dc970db29fed0dc24d080a62fd8339d814d6f357da9ab75de222b/html_to_markdown-3.24.0-cp311-abi3-macosx_15_0_arm64.whl"
-    sha256 "8ca1ff165345d137de4a472d5415b3a20102f09de7feec95c3686e7413f74002"
+    url "https://files.pythonhosted.org/packages/9f/40/beeae36953203efff527a04fe145327dd053f93381b168701d2f494c12e8/html_to_markdown-4.1.1-cp311-abi3-macosx_15_0_arm64.whl"
+    sha256 "c52eb3093669693a24bf28093bd2e01cfe42874b095fd5d89c99754145d35f5e"
   end
 
   resource "httpcore2" do
@@ -70,13 +65,13 @@ class DeadLetter < Formula
   end
 
   resource "icalendar" do
-    url "https://files.pythonhosted.org/packages/a5/f9/ececbb7618626dd6f70603d2b8d6faa39d7c81631b434fa242288ede4719/icalendar-7.3.2-py3-none-any.whl"
-    sha256 "f95ce4ff8f41d8ad9ca253a676ef40c672abd3774458d197c215055a0d805cc4"
+    url "https://files.pythonhosted.org/packages/22/11/0a96984f795b7050a365b5999296f736226230d9633bf9bc3dc3dc500341/icalendar-7.3.3-py3-none-any.whl"
+    sha256 "8bc797aab033668a20228951b8106f01cdc5f4ceb44f48df9f3a303c5ad4a278"
   end
 
   resource "idna" do
-    url "https://files.pythonhosted.org/packages/1a/b2/3b613e8a32f9de30d202ae40031f4946248eb716797a3ecb4fc9d9610ef5/idna-3.21-py3-none-any.whl"
-    sha256 "387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7"
+    url "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+    sha256 "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
   end
 
   resource "jsonschema" do
@@ -90,8 +85,8 @@ class DeadLetter < Formula
   end
 
   resource "mail-parser" do
-    url "https://files.pythonhosted.org/packages/50/cd/be956e4a1162a4bff92911bbc6ad9e65f97ea765d07ec8405058e99127bb/mail_parser-4.14.0-py3-none-any.whl"
-    sha256 "09fe11ef38282eb2573ea9f39e1d54d5278512ebf41902aa9a4961ec4fb79b15"
+    url "https://files.pythonhosted.org/packages/15/a1/71c314ea0f556c2f29694d341c389c135c2b378bcb41081ae8cf24deaf02/mail_parser-4.15.0-py3-none-any.whl"
+    sha256 "77d6bae2ec66049cdc3cf22ea38ddbe2197a40d87846d477248422b0566a05b1"
   end
 
   resource "mail-parser-reply" do
@@ -100,13 +95,13 @@ class DeadLetter < Formula
   end
 
   resource "mcp" do
-    url "https://files.pythonhosted.org/packages/20/d7/4a2878f128df729db3ca04e71bfce26405cc2e0c9ebe19c592feeb4c61b9/mcp-2.3.0-py3-none-any.whl"
-    sha256 "dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377"
+    url "https://files.pythonhosted.org/packages/46/42/90d1c636f34f05596c35acbc32065f0858de7d4aa266a73c4048e15fbff3/mcp-2.4.0-py3-none-any.whl"
+    sha256 "17eaeb940d1f8e379b9fd18af621f33cfcafc6928a17b28bfe51285c58565875"
   end
 
   resource "mcp-types" do
-    url "https://files.pythonhosted.org/packages/ce/48/32583066b155bb5d4507e7887dc88ee23118cc4de8e2a12870c49719e2a8/mcp_types-2.3.0-py3-none-any.whl"
-    sha256 "968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d"
+    url "https://files.pythonhosted.org/packages/b5/05/be50b2e8ee105ed4b414db224b3c27dff371275c4f8c403def8ddefb7b40/mcp_types-2.4.0-py3-none-any.whl"
+    sha256 "d1506a9032d6f94fb3b7adaf00cd63315e7c73e7c19a43bbb1f22634daf48c7d"
   end
 
   resource "nh3" do
@@ -115,8 +110,8 @@ class DeadLetter < Formula
   end
 
   resource "opentelemetry-api" do
-    url "https://files.pythonhosted.org/packages/f1/f0/20152aa78eaed1f3546b5ab5694084370244c562f930f74c4ad8a31170dd/opentelemetry_api-1.46.1-py3-none-any.whl"
-    sha256 "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+    url "https://files.pythonhosted.org/packages/df/7a/5fb1f2575720f2eede57a24fa0b30a44b12e38d3ca1ca1268a4df2b6475b/opentelemetry_api-1.46.2-py3-none-any.whl"
+    sha256 "fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e"
   end
 
   resource "pycparser" do
@@ -145,13 +140,13 @@ class DeadLetter < Formula
   end
 
   resource "python-multipart" do
-    url "https://files.pythonhosted.org/packages/f5/0e/090c52b122d8ec5fa37942c1410fea9cf04ce98bca0c84dde7f0aa11594d/python_multipart-0.0.34-py3-none-any.whl"
-    sha256 "ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91"
+    url "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl"
+    sha256 "d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd"
   end
 
   resource "pyyaml" do
-    url "https://files.pythonhosted.org/packages/71/40/de4380acb2bcc733f502a7c8562b08f741890741dcaa8a7f018c87acc060/pyyaml-6.0.4-cp314-cp314-macosx_11_0_arm64.whl"
-    sha256 "7335809813ec838d9cd334b1744cda33deb141c9ef23a9c0df371c37980d3851"
+    url "https://files.pythonhosted.org/packages/66/ec/304dd51200232a60c94fcc654368a8fa3af2b28f026f340d0121e2b801cb/pyyaml-6.0.5-cp314-cp314-macosx_11_0_arm64.whl"
+    sha256 "cc7d000b00dad317f2a7498e5a1dad502aab02e1e174e6bd209e9c7b4eaece4b"
   end
 
   resource "referencing" do
@@ -170,13 +165,13 @@ class DeadLetter < Formula
   end
 
   resource "sse-starlette" do
-    url "https://files.pythonhosted.org/packages/78/4d/6b0380b7dbb965b84c3368c0bfd85aa6ba1b9b825e9b8f42b8643efbab11/sse_starlette-3.7.1-py3-none-any.whl"
-    sha256 "c1bb3af0508c6c24cd4ab6257047654bbec01456a424bed36b36e8020cd7a37f"
+    url "https://files.pythonhosted.org/packages/35/a0/be6debe162562af0b4cfbe5eaf75b153bd506d10bb7027ee5f559718b5aa/sse_starlette-4.0.1-py3-none-any.whl"
+    sha256 "6541e721b83e15231fff916d9880249e60a857076ef4366e0006b379584074c5"
   end
 
   resource "starlette" do
-    url "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl"
-    sha256 "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+    url "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl"
+    sha256 "90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1"
   end
 
   resource "truststore" do
@@ -200,8 +195,8 @@ class DeadLetter < Formula
   end
 
   resource "uvicorn" do
-    url "https://files.pythonhosted.org/packages/d2/05/3f8e143f2180eb21ed5e28b3c319143960c797c68852744c4d9116480928/uvicorn-0.55.0-py3-none-any.whl"
-    sha256 "bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d"
+    url "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl"
+    sha256 "438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e"
   end
 
   def install
