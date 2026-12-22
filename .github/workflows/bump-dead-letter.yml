@@ -219,10 +219,27 @@ jobs:
           BRANCH="chore/bump-dead-letter-${VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git add Formula/dead-letter.rb
-          git commit -m "chore(dead-letter): bump to ${VERSION}"
-          git push origin "HEAD:refs/heads/${BRANCH}"
+          cp Formula/dead-letter.rb "$RUNNER_TEMP/expected-formula.rb"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch ${BRANCH} already exists on origin; verifying exact formula diff before resuming."
+            git checkout -- Formula/dead-letter.rb
+            git fetch --depth=1 origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+            CHANGED="$(git diff --name-only HEAD "origin/${BRANCH}")"
+            if [[ "$CHANGED" != "Formula/dead-letter.rb" ]]; then
+              echo "Existing remote branch ${BRANCH} modifies unexpected files: ${CHANGED}" >&2
+              exit 1
+            fi
+            git show "origin/${BRANCH}:Formula/dead-letter.rb" > "$RUNNER_TEMP/remote-formula.rb"
+            if ! cmp -s "$RUNNER_TEMP/remote-formula.rb" "$RUNNER_TEMP/expected-formula.rb"; then
+              echo "Existing remote branch ${BRANCH} Formula/dead-letter.rb differs from verified bump" >&2
+              exit 1
+            fi
+          else
+            git switch -c "$BRANCH"
+            git add Formula/dead-letter.rb
+            git commit -m "chore(dead-letter): bump to ${VERSION}"
+            git push origin "HEAD:refs/heads/${BRANCH}"
+          fi
 
           cat <<EOF > "$RUNNER_TEMP/pr-body.md"
           ## Bump \`dead-letter\` ${PREVIOUS_VERSION} → ${VERSION}
