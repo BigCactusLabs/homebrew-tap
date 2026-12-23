@@ -1,6 +1,10 @@
 name: Bottle dead-letter (arm64_sequoia)
 
 on:
+  schedule:
+    # Safety-net retry (offset from bump-dead-letter.yml) if a post-merge build
+    # timed out on macOS runner capacity or a manual unbottled PR landed on main.
+    - cron: "30 */6 * * *"
   workflow_dispatch:
     inputs:
       publish:
@@ -22,7 +26,7 @@ permissions: {}
 
 concurrency:
   group: bottle-dead-letter-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   detect:
@@ -31,6 +35,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
       should_publish: ${{ steps.check.outputs.should_publish }}
@@ -43,6 +48,7 @@ jobs:
       - name: Decide whether to build and publish bottle
         id: check
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref }}
           DISPATCH_PUBLISH: ${{ github.event.inputs.publish || 'false' }}
@@ -60,6 +66,41 @@ jobs:
               SHOULD_RUN="false"
             else
               SHOULD_PUBLISH="true"
+            fi
+          elif [[ "$EVENT_NAME" == "schedule" ]]; then
+            if [[ "$HAS_BOTTLE" == "true" ]]; then
+              echo "Formula/dead-letter.rb already has a bottle block; skipping scheduled check."
+              SHOULD_RUN="false"
+            else
+              PKG_VERSION="$(python3 - <<'PY'
+          import re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          text = Path("Formula/dead-letter.rb").read_text(encoding="utf-8")
+          url_match = re.search(r'^  url "([^"]+)"$', text, re.M)
+          if not url_match:
+              raise SystemExit("Formula/dead-letter.rb missing top-level url")
+          basename = Path(urlsplit(url_match[1]).path).name
+          ver_match = re.fullmatch(
+              r"dead[_-]letter-([0-9]+\.[0-9]+\.[0-9]+)(?:-py3-none-any\.whl|\.tar\.gz)",
+              basename,
+          )
+          if not ver_match:
+              raise SystemExit(f"cannot parse version from URL {url_match[1]!r}")
+          rev_match = re.search(r"^  revision ([1-9][0-9]*)$", text, re.M)
+          print(f"{ver_match[1]}_{rev_match[1]}" if rev_match else ver_match[1])
+          PY
+              )"
+              BRANCH="chore/bottle-dead-letter-${PKG_VERSION}"
+              EXISTING="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --state open --json number --jq 'length')"
+              if [[ "$EXISTING" != "0" ]]; then
+                echo "Open bottle PR already exists for ${BRANCH}; skipping scheduled retry."
+                SHOULD_RUN="false"
+              else
+                echo "Formula/dead-letter.rb (${PKG_VERSION}) is unbottled with no open bottle PR; retrying."
+                SHOULD_PUBLISH="true"
+              fi
             fi
           elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF_NAME" == "refs/heads/main" && "$DISPATCH_PUBLISH" == "true" ]]; then
             SHOULD_PUBLISH="true"
@@ -594,6 +635,7 @@ jobs:
     env:
       EVENT_NAME: ${{ github.event_name }}
       REF_NAME: ${{ github.ref }}
+      SHOULD_PUBLISH: ${{ needs.detect.outputs.should_publish }}
       PKG_VERSION: ${{ needs.build-bottle.outputs.pkg_version }}
       RELEASE_TAG: ${{ needs.build-bottle.outputs.release_tag }}
       ARTIFACT_NAME: ${{ needs.build-bottle.outputs.artifact_name }}
@@ -612,7 +654,9 @@ jobs:
             echo "- Artifact: \`${ARTIFACT_NAME}\` (contains tarball, \`SHA256SUMS\`, \`.bottle.json\`, and \`bottle-block.patch\`)"
             echo "- Tested commit: \`${GITHUB_SHA}\`"
             echo ""
-            if [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF_NAME" == "refs/heads/main" ]]; then
+            if [[ "$SHOULD_PUBLISH" == "true" ]]; then
+              echo "> Automated publish enabled (\`${EVENT_NAME}\` on \`${REF_NAME}\`). See the \`Publish bottle release and open bottle PR\` job for the release and PR URLs."
+            elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$REF_NAME" == "refs/heads/main" ]]; then
               echo "### Manual publish steps (main-branch dispatch)"
               echo '```bash'
               echo "DIR=\"\$(mktemp -d)\" \\"
