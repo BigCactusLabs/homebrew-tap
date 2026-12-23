@@ -54,22 +54,22 @@ jobs:
           DISPATCH_PUBLISH: ${{ github.event.inputs.publish || 'false' }}
         run: |
           set -euo pipefail
-          HAS_BOTTLE="false"
-          if grep -q '^  bottle do$' Formula/dead-letter.rb; then
-            HAS_BOTTLE="true"
+          HAS_SEQUOIA_BOTTLE="false"
+          if grep -qE '^    sha256[[:space:]]+(cellar:[^,]+,[[:space:]]+)?arm64_sequoia:' Formula/dead-letter.rb; then
+            HAS_SEQUOIA_BOTTLE="true"
           fi
           SHOULD_RUN="true"
           SHOULD_PUBLISH="false"
           if [[ "$EVENT_NAME" == "push" ]]; then
-            if [[ "$HAS_BOTTLE" == "true" ]]; then
-              echo "Formula/dead-letter.rb already has a bottle block; skipping push build."
+            if [[ "$HAS_SEQUOIA_BOTTLE" == "true" ]]; then
+              echo "Formula/dead-letter.rb already has an arm64_sequoia bottle; skipping push build."
               SHOULD_RUN="false"
             else
               SHOULD_PUBLISH="true"
             fi
           elif [[ "$EVENT_NAME" == "schedule" ]]; then
-            if [[ "$HAS_BOTTLE" == "true" ]]; then
-              echo "Formula/dead-letter.rb already has a bottle block; skipping scheduled check."
+            if [[ "$HAS_SEQUOIA_BOTTLE" == "true" ]]; then
+              echo "Formula/dead-letter.rb already has an arm64_sequoia bottle; skipping scheduled check."
               SHOULD_RUN="false"
             else
               PKG_VERSION="$(python3 - <<'PY'
@@ -98,7 +98,7 @@ jobs:
                 echo "Open bottle PR already exists for ${BRANCH}; skipping scheduled retry."
                 SHOULD_RUN="false"
               else
-                echo "Formula/dead-letter.rb (${PKG_VERSION}) is unbottled with no open bottle PR; retrying."
+                echo "Formula/dead-letter.rb (${PKG_VERSION}) lacks an arm64_sequoia bottle with no open bottle PR; retrying."
                 SHOULD_PUBLISH="true"
               fi
             fi
