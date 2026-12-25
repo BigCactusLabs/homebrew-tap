@@ -8,8 +8,9 @@ class DeadLetter < Formula
   license "Apache-2.0"
 
   bottle do
-    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.21"
-    sha256 arm64_golden_gate: "2ec2f3723e3b7b5b3c34c6b64f633361df64be14514578c75d6e404fb4f7085a"
+    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.4.21-rebuild.1"
+    rebuild 1
+    sha256 arm64_sequoia: "6b96c843d8d60cb219c887927eec20a344d1f07dd96e8ed582a93e63e6076e33"
   end
 
   depends_on arch: :arm64
