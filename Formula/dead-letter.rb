@@ -3,13 +3,13 @@ class DeadLetter < Formula
 
   desc "Convert .eml and .mbox email exports to Markdown with YAML front matter"
   homepage "https://github.com/BigCactusLabs/dead-letter"
-  url "https://files.pythonhosted.org/packages/88/34/2c36f25348687d77470828ce76bf9a4655924d20b33cde17b477fc369409/dead_letter-0.5.0-py3-none-any.whl"
-  sha256 "98a23eef26ac80f075718c4bfab05dac0a593a8ec0204c58357c01d06ffeddc3"
+  url "https://files.pythonhosted.org/packages/2b/e1/8cbcc0a7dec500f5e3f6359332923b4007cbf78e7d2e442836e8e71de3c8/dead_letter-0.6.0-py3-none-any.whl"
+  sha256 "db4ab36168f4a5674bfc1b4b8f5687aa71f6ad521c3ca8d9729be03e2b3e97ca"
   license "Apache-2.0"
 
   bottle do
-    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.5.0"
-    sha256 arm64_sequoia: "5dc3c24486f3ec61c4a994c1320218a1f776ec57d1bcf555683b7ae3fbec6bd0"
+    root_url "https://github.com/BigCactusLabs/homebrew-tap/releases/download/dead-letter-0.6.0"
+    sha256 arm64_sequoia: "a28971a1eef527324d8f1120b81698d19eeb5dd4cc07dbc1def85312bc81476b"
   end
 
   depends_on arch: :arm64
@@ -20,13 +20,13 @@ class DeadLetter < Formula
   preserve_rpath
 
   resource "annotated-types" do
-    url "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl"
-    sha256 "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+    url "https://files.pythonhosted.org/packages/55/0d/2169574afa94e34f477ceba1e739ae508ddc920b8a54c9e8fa6427054fda/annotated_types-0.9.0-py3-none-any.whl"
+    sha256 "aaec44242fa1ca64010f6ee8b9f5c19108ad9d0ffed1bdf51a6676c639261ed0"
   end
 
   resource "anyio" do
-    url "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl"
-    sha256 "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+    url "https://files.pythonhosted.org/packages/7f/91/e3093099b1b5fc519da2d0a3c08068408f0e9693481ae7bce5ccfd444280/anyio-4.17.0-py3-none-any.whl"
+    sha256 "211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765"
   end
 
   resource "attrs" do
@@ -55,18 +55,18 @@ class DeadLetter < Formula
   end
 
   resource "html-to-markdown" do
-    url "https://files.pythonhosted.org/packages/da/48/bfe53557ccd3601e1c7da17a9946937c678226d42af06f6e135df5f4a35e/html_to_markdown-4.2.0-cp311-abi3-macosx_15_0_arm64.whl"
-    sha256 "2f07d5eedf45ace7f651b2ea120e6f63ee51095757a74684790a97bbe911182d"
+    url "https://files.pythonhosted.org/packages/40/2e/0262bd973d210c3fcbd56a119838e2c946303101e0056eac20500757b095/html_to_markdown-4.3.0-cp311-abi3-macosx_15_0_arm64.whl"
+    sha256 "14220d71dea9fefdf1b4cd3d2a7b152daa6f1f60afabf589213da7e3cc2d9637"
   end
 
   resource "httpcore2" do
-    url "https://files.pythonhosted.org/packages/83/18/be7c49a7aa79290e42d8458b6d011d6f10f08f5d2f610fe9a35ed973cf60/httpcore2-2.18.2-py3-none-any.whl"
-    sha256 "cd1679a427a9ae15145b8c5489d38f1a2e3eaf800c6172ad5047c4eb0fececf9"
+    url "https://files.pythonhosted.org/packages/86/b8/0cc4999437049af13d0e41c74d4ba1e5aa43bae7ae8f3cc0897b9bdd21fa/httpcore2-2.18.4-py3-none-any.whl"
+    sha256 "e9f94085143ae194800c2bc0278a4be9e313cab3924ee456471f3fd05145cc4e"
   end
 
   resource "httpx2" do
-    url "https://files.pythonhosted.org/packages/89/cf/47238c5b6763fb4467dd13e2b5a2c17b95bf96838280421a8f9818655c9b/httpx2-2.18.2-py3-none-any.whl"
-    sha256 "fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9"
+    url "https://files.pythonhosted.org/packages/10/41/186d361f3384ed64a0c7c915e0568ecfbe98e63d6494f62a912b4038f572/httpx2-2.18.4-py3-none-any.whl"
+    sha256 "4927c24567c854a0dc8b36fdfad0c112145d201b6471da55e033bb12a1a7f689"
   end
 
   resource "icalendar" do
@@ -90,13 +90,8 @@ class DeadLetter < Formula
   end
 
   resource "mail-parser" do
-    url "https://files.pythonhosted.org/packages/01/9b/086e2830e61042a1648d86d4f28bfe0447f7e801d949773d66c4e0282da5/mail_parser-4.17.0-py3-none-any.whl"
-    sha256 "0986fcbe9fcbcd9be46a6f6010d27ad7ea480059871cc04ab5b95b2c8cddf29e"
-  end
-
-  resource "mail-parser-reply" do
-    url "https://files.pythonhosted.org/packages/0f/5d/99bd9fb9556c54a66860ead493b9d9d77cc8d7a2c52aa76d995c50b73373/mail_parser_reply-1.36-py3-none-any.whl"
-    sha256 "81395a4d8a0858509c875e6bbb7b004d53d70c7cd92204fe34a9926c55e4ef03"
+    url "https://files.pythonhosted.org/packages/7d/bf/00bec6f18de6a4ea164faf9711ee336369c216bfb2448fdf910c54665b09/mail_parser-4.19.0-py3-none-any.whl"
+    sha256 "a35c65984f78b7b1c1d0434969c9994a4fe8d8267bfde1b982815a2aa15e6985"
   end
 
   resource "mcp" do
@@ -170,8 +165,8 @@ class DeadLetter < Formula
   end
 
   resource "sse-starlette" do
-    url "https://files.pythonhosted.org/packages/ef/a7/23048865d42f11e6123915fa829dfe96c15aac737e930827161bf61a9561/sse_starlette-4.0.2-py3-none-any.whl"
-    sha256 "e35ab25d2e5331e7e3bdb86dff5b962561445e599f0e3877bc63721dd5d8b0d3"
+    url "https://files.pythonhosted.org/packages/a4/e8/b412574d156627f6f5af0a42a2c4018a0559b6986f80157c6cca1e0299e7/sse_starlette-5.0.1-py3-none-any.whl"
+    sha256 "1304e33a72c74c4f226f8dd14a4954906689d0e634c56d9a047f53b0096e3dd3"
   end
 
   resource "starlette" do
@@ -217,8 +212,6 @@ class DeadLetter < Formula
 
     venv.pip_install wheels.join("\n")
     venv.pip_install_and_link app_wheels.first
-
-    rm bin/"dead-letter-ui"
   end
 
   test do
