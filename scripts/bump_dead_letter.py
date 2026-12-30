@@ -27,6 +27,8 @@ from urllib.request import Request, urlopen
 
 UPSTREAM_REPO = "BigCactusLabs/dead-letter"
 PYPI_PACKAGE = "dead-letter"
+MCP_EXTRA_SPLIT_VERSION = (0, 6, 0)
+REQUIRED_MCP_RESOURCES = frozenset({"mcp", "anyio", "pyyaml"})
 STABLE_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 BOTTLE_BLOCK_RE = re.compile(r"^  bottle do\n.*?^  end\n\n?", re.M | re.S)
 RESOURCE_RE = re.compile(
@@ -46,6 +48,7 @@ FORBIDDEN_OPTIONAL_PACKAGES = frozenset(
         "ruff",
         "tiktoken",
         "typesafe",
+        "typesafe-sdk",
         "watchfiles",
     }
 )
@@ -60,6 +63,21 @@ def version_key(version: str) -> tuple[int, int, int]:
     if not match:
         raise ValueError(f"not a stable X.Y.Z version: {version!r}")
     return int(match[1]), int(match[2]), int(match[3])
+
+
+def requires_mcp_extra(version: str) -> bool:
+    return version_key(version) >= MCP_EXTRA_SPLIT_VERSION
+
+
+def ships_ui(version: str) -> bool:
+    return version_key(version) < MCP_EXTRA_SPLIT_VERSION
+
+
+def migrate_formula(text: str, version: str) -> str:
+    """Apply version-gated install migrations while preserving test assertions."""
+    if not ships_ui(version):
+        text = re.sub(r'(?:^\n)?^    rm bin/"dead-letter-ui"\n', "", text, flags=re.M)
+    return text
 
 
 def fetch_json(url: str, *, github_token: str | None = None) -> dict:
@@ -218,6 +236,7 @@ def resolve_wheels(
     }
     env["PIP_CONFIG_FILE"] = os.devnull
 
+    requirement = f"{PYPI_PACKAGE}[mcp]=={version}" if requires_mcp_extra(version) else f"{PYPI_PACKAGE}=={version}"
     with tempfile.TemporaryDirectory(prefix="dead-letter-tap-wheels-") as tmp:
         wheel_dir = Path(tmp)
         cmd = [
@@ -240,7 +259,7 @@ def resolve_wheels(
             "--index-url=https://pypi.org/simple",
             "--dest",
             str(wheel_dir),
-            f"{PYPI_PACKAGE}=={version}",
+            requirement,
         ]
         completed = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=300)
         if completed.returncode != 0:
@@ -285,10 +304,17 @@ def resolve_wheels(
 
     if app_entry is None:
         raise RuntimeError(f"root wheel dead-letter=={version} was not downloaded")
+    if requires_mcp_extra(version):
+        missing = sorted(REQUIRED_MCP_RESOURCES - set(resources))
+        if missing:
+            raise RuntimeError(
+                f"resolved graph for {requirement} is missing required MCP resources: {', '.join(missing)}"
+            )
     return app_entry, [resources[k] for k in sorted(resources)]
 
 
 def render_formula(before: str, app_entry: dict, resources: list[dict]) -> str:
+    target_version = app_entry["version"]
     text = BOTTLE_BLOCK_RE.sub("", before)
     text = re.sub(
         r'^  url "[^"]+"\n  sha256 "[0-9a-f]{64}"\n',
@@ -311,6 +337,7 @@ def render_formula(before: str, app_entry: dict, resources: list[dict]) -> str:
     first_start = matches[0].start()
     last_end = matches[-1].end()
     after = text[:first_start] + resource_blocks + text[last_end:]
+    after = migrate_formula(after, target_version)
     if any(r["name"] == "pyyaml" for r in resources) and '  depends_on "libyaml"\n' not in after:
         after = re.sub(
             r'^(  depends_on macos: :)',
@@ -319,7 +346,7 @@ def render_formula(before: str, app_entry: dict, resources: list[dict]) -> str:
             count=1,
             flags=re.M,
         )
-    if skeleton(before) != skeleton(after):
+    if skeleton(migrate_formula(before, target_version)) != skeleton(after):
         raise RuntimeError("formula structure drifted outside url/sha256/bottle/resources")
     return after
 
